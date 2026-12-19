@@ -15,7 +15,9 @@ import hmac
 import json
 import os
 import re
+import sqlite3
 import time
+from contextlib import closing
 from pathlib import Path
 
 import httpx
@@ -183,9 +185,23 @@ async def files_of(chat: str, msgid: str, kind: str) -> list[dict]:
     return []
 
 
+def pn_of(lid: str) -> str | None:
+    """A LID's phone number from the store's own map (whatsmeow_lid_map in wacli's session.db), read-only; asked each
+    time a LID arrives, since the map grows as WhatsApp tells us more. Any failure is no number (the LID is kept)."""
+    if not lid.isdigit():
+        return None
+    try:
+        with closing(sqlite3.connect(f"file:{DATA / 'store' / 'session.db'}?mode=ro", uri=True, timeout=5)) as c:
+            row = c.execute("SELECT pn FROM whatsmeow_lid_map WHERE lid = ?", (lid,)).fetchone()
+        return str(row[0]) if row and str(row[0]).isdigit() else None
+    except sqlite3.Error:
+        return None
+
+
 async def handle(m: dict) -> None:
     now = time.time()
     T.forget(SEEN, now)
+    m = T.canonical(m, pn_of)
     kind, p = T.classify(m, SEEN, SELF["jid"])
     if kind == "drop":
         return

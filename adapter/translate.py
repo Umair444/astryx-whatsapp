@@ -9,6 +9,8 @@ WhatsApp's quirks live here, so core sees one plain event shape (astryx.plugins.
   - a captioned document's webhook can omit its media: the store is asked for its type
   - `addressed`: the message tags our number or LID, or replies to our message (a mention-only route's test)
   - a poll a person posts becomes readable text; a vote asks the store for the voter's current choices
+  - a live event can name a person by their LID (`<lid>@lid`) where the store, and every route, has their phone number:
+    `canonical` maps it back (the store's own map, wacli's canonicalStoreJID), so one person is one chat
 """
 from __future__ import annotations
 
@@ -26,6 +28,20 @@ def jid(v) -> str:
 
 def digits(j: str) -> str:
     return j.split("@")[0].split(":")[0]
+
+
+def canonical(m: dict, pn_of) -> dict:
+    """The event with every LID it names (chat, sender, the replied-to sender) as the phone JID the store keeps it under,
+    as wacli's own store does (canonicalStoreJID). `pn_of(lid_user) -> pn_user | None`; a LID with no known number is
+    left as it came. Pure, given pn_of; the event is not changed in place."""
+    out = dict(m)
+    for k in ("Chat", "SenderJID", "ReplyToSenderJID"):
+        j = jid(m.get(k))
+        if j.endswith("@lid"):
+            pn = pn_of(digits(j))
+            if pn:
+                out[k] = f"{pn}@s.whatsapp.net"
+    return out
 
 
 def addressed(text: str, m: dict, self_ids: set[str]) -> bool:

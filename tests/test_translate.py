@@ -60,5 +60,20 @@ poll = {"voters": [{"jid": "200000000002@s.whatsapp.net", "name": "Ann", "select
 arm("a vote: the voter's current choices", T.vote_event(poll, "team7@g.us", "P1", "200000000002@lid")["selected"] == ["no"])
 arm("a voter who retracted: no choices", T.vote_event(poll, "team7@g.us", "P1", "300@s.whatsapp.net")["selected"] == [])
 arm("no poll in the store: no event", T.vote_event(None, "c", "P1", "x") is None)
+# a live event can name a person by their LID; the store (and every route) keeps their phone number
+MAP = {"300000000003": "200000000002"}.get
+L = {"User": "300000000003", "Server": "lid"}
+c = T.canonical(msg(Chat=L, SenderJID="300000000003:7@lid", ReplyToSenderJID="300000000003@lid"), MAP)
+arm("a LID chat, sender and replied-to sender become the phone JID the store keeps",
+    (c["Chat"], c["SenderJID"], c["ReplyToSenderJID"]) == ("200000000002@s.whatsapp.net",) * 3, c)
+k, p = T.classify(c, {}, ME)
+arm("so a person's message lands in their one routed chat", k == "message" and p["chat"] == "200000000002@s.whatsapp.net", p)
+u = T.canonical(msg(Chat="999@lid"), MAP)
+arm("a LID with no known number is kept as it came", u["Chat"] == "999@lid", u)
+src = msg(Chat=L)
+T.canonical(src, MAP)
+arm("phone JIDs and groups pass untouched; the event is not changed in place",
+    T.canonical(msg(), MAP) == msg() and src["Chat"] is L)
+
 print(f"{'FAIL' if FAILS else 'PASS'}: {len(FAILS)} failed")
 sys.exit(1 if FAILS else 0)
