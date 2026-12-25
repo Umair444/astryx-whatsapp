@@ -174,12 +174,13 @@ async def sign_in(start: bool = False) -> dict:
 
 # core's reads. They hold people's names, numbers and words, so core asks them and no agent may
 @mcp.tool(name="astryx_contacts")
-async def contacts(query: str) -> dict:
-    """Core's: the people and groups whose name holds `query`; a phone number nobody has written to yet is looked up."""
+async def contacts(query: str, lookup: bool = False) -> dict:
+    """Core's: the people and groups whose name holds `query`. `lookup` also asks WhatsApp itself about a phone number nobody
+    has written to: only for one a person typed, never in a sweep (bulk lookups get an account banned)."""
     groups, people = await asyncio.gather(wjson("--read-only", "groups", "list", "--limit", "1000000"),
                                           wjson("--read-only", "contacts", "search", query))
     out = T.groups_named(groups.get("data") or [], query) + [T.person(c) for c in people.get("data") or []]
-    n = T.number_of(query)
+    n = T.number_of(query) if lookup else None
     if n and not any((c["number"] or "").lstrip("+") == n or c["id"] == f"{n}@s.whatsapp.net" for c in out):
         out.append(await registered(n))
     return {"contacts": out}
