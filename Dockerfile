@@ -17,9 +17,8 @@ COPY requirements.lock /app/requirements.lock
 RUN /app/venv/bin/pip install --no-cache-dir --require-hashes -r /app/requirements.lock
 COPY --from=build /out/wacli /usr/local/bin/wacli
 COPY adapter /app/adapter
-COPY entrypoint.sh /app/entrypoint.sh
 # wacli's store is the plugin's own /data (its only writable mount; the container is read-only)
 ENV HOME=/data/home WACLI_STORE_DIR=/data/store XDG_STATE_HOME=/data/state XDG_CONFIG_HOME=/data/config \
     XDG_CACHE_HOME=/data/cache PYTHONDONTWRITEBYTECODE=1
 WORKDIR /data
-ENTRYPOINT ["/app/entrypoint.sh"]
+ENTRYPOINT ["/app/venv/bin/python", "/app/adapter/server.py"]

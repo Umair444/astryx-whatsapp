@@ -1,6 +1,7 @@
-"""astryx-whatsapp · server: WhatsApp as an astryx channel plugin. Runs beside `wacli sync` in this container.
+"""astryx-whatsapp · server: WhatsApp as an astryx channel plugin. It runs wacli (account.py) and speaks for it.
 
-  MCP (on $ASTRYX_PLUGIN_SOCKET)   core's fixed channel calls: send, edit, unsend, typing, react, poll -> wacli
+  MCP (on $ASTRYX_PLUGIN_SOCKET)   core's fixed channel calls: send, edit, unsend, typing, react, poll -> wacli;
+                                    and its sign-in, which core draws for the owner: sign_in
   /hook (127.0.0.1:$HOOK_PORT)      wacli's webhook (HMAC with a secret made at start) -> translate -> core's inbound
                                     socket ($ASTRYX_PLUGIN_INBOUND) with the install's token
 
@@ -15,7 +16,9 @@ import hmac
 import json
 import os
 import re
+import secrets
 import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx
@@ -27,11 +30,13 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Mount, Route
 
 import translate as T
+from account import Account
 
 DATA = Path(os.environ.get("ASTRYX_PLUGIN_DATA", "/data"))
 TOKEN = os.environ["ASTRYX_PLUGIN_TOKEN"]
 INBOUND = os.environ["ASTRYX_PLUGIN_INBOUND"]
-SECRET = os.environ["HOOK_SECRET"].encode()          # made by the entrypoint at start, in memory only
+HOOK_PORT = 8477                                      # this container's own loopback
+SECRET = secrets.token_hex(32)                        # signs wacli's posts to /hook; new every start, in memory only
 MEDIA_MAX = 24 * 1024 * 1024
 TRANSIENT = re.compile(r"store is locked|status 429|rate-overlimit", re.I)
 WAITS = (2, 5, 15, 30)
@@ -150,6 +155,23 @@ async def poll(chat: str, question: str, options: list[str], multi: int = 1) -> 
     return {"message_id": pid, "poll_id": pid}
 
 
+def whoami(jid: str) -> None:
+    """Our own account: a FromMe reaction or vote is its holder's, and a mention-only route tests its number."""
+    SELF["jid"] = jid
+    if T.digits(jid).isdigit():
+        SELF["ids"].add(T.digits(jid))
+
+
+ACCOUNT = Account(["--follow", "--download-media", "--webhook", f"http://127.0.0.1:{HOOK_PORT}/hook",
+                   "--webhook-secret", SECRET, "--webhook-allow-private"], whoami)
+
+
+@mcp.tool()
+async def sign_in(start: bool = False) -> dict:
+    """Core's: is a phone linked, and the code to scan when one is being linked. `start` asks for a code."""
+    return await ACCOUNT.sign_in(start)
+
+
 # ------------------------------------------------------------------------------------------------------------- hook
 async def to_core(ev: dict) -> None:
     async with httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(uds=INBOUND), timeout=30) as c:
@@ -215,7 +237,7 @@ async def handle(m: dict) -> None:
 
 async def hook(request: Request) -> Response:
     body = await request.body()
-    want = "sha256=" + hmac.new(SECRET, body, hashlib.sha256).hexdigest()
+    want = "sha256=" + hmac.new(SECRET.encode(), body, hashlib.sha256).hexdigest()
     if not hmac.compare_digest(request.headers.get("X-Wacli-Signature", ""), want):
         return Response(status_code=403)
     try:
@@ -228,28 +250,30 @@ async def hook(request: Request) -> Response:
     return JSONResponse({"ok": True})
 
 
-def whoami(env: dict) -> None:
-    """Our own account (a FromMe reaction or vote is its holder's) and its ids (a mention-only route's test), as the
-    entrypoint read them before sync started."""
-    SELF["jid"] = env.get("WA_SELF_JID", "")
-    if T.digits(SELF["jid"]).isdigit():
-        SELF["ids"].add(T.digits(SELF["jid"]))
-    else:
-        print("whatsapp: our own account is unknown; FromMe reactions carry no sender", flush=True)
+@asynccontextmanager
+async def life(app):
+    async with mcp.session_manager.run():
+        account = asyncio.create_task(ACCOUNT.run())
+        account.add_done_callback(lambda t: t.cancelled() or os._exit(1))   # without it nothing arrives: restart whole
+        try:
+            yield
+        finally:
+            account.cancel()
+            await asyncio.gather(account, return_exceptions=True)
 
 
 async def main() -> None:
     import socket
-    whoami(dict(os.environ))
-    app = Starlette(routes=[Route("/hook", hook, methods=["POST"]), Mount("/", app=mcp.streamable_http_app())],
-                    lifespan=lambda app: mcp.session_manager.run())
+    app = Starlette(routes=[Route("/hook", hook, methods=["POST"]), Mount("/", app=mcp.streamable_http_app())], lifespan=life)
     sock = Path(os.environ["ASTRYX_PLUGIN_SOCKET"])
     sock.unlink(missing_ok=True)
     u = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     u.bind(str(sock))
-    t = socket.create_server(("127.0.0.1", int(os.environ.get("HOOK_PORT", "8477"))))
+    t = socket.create_server(("127.0.0.1", HOOK_PORT))
     await uvicorn.Server(uvicorn.Config(app, log_level="warning")).serve(sockets=[u, t])
 
 
 if __name__ == "__main__":
+    for d in ("home", "store", "state", "config", "cache"):    # wacli's folders (Dockerfile), under our one writable mount
+        (DATA / d).mkdir(parents=True, exist_ok=True)
     asyncio.run(main())
