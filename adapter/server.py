@@ -85,10 +85,13 @@ def find_id(obj) -> str | None:
     return None
 
 
+JID = re.compile(r"[0-9A-Za-z.-]{3,40}@(s\.whatsapp\.net|g\.us|lid)")
+
+
 def addressable(chat: str) -> str:
     """A JID only: wacli's --to also takes a contact NAME and matches it fuzzily (2026-07-25: a brief reached a
     stranger). Core refuses such ids too; this is the second wall, at the platform."""
-    if not re.fullmatch(r"[0-9A-Za-z.-]{3,40}@(s\.whatsapp\.net|g\.us|lid)", chat or ""):
+    if not JID.fullmatch(chat or ""):
         raise ValueError(f"{chat!r} is not a WhatsApp chat id")
     return chat
 
@@ -214,7 +217,8 @@ async def history(chat: str, limit: int = 200, cursor: str = "") -> dict:
 # ------------------------------------------------------------------------------------------------------------- hook
 async def to_core(ev: dict) -> None:
     """The event, to core's inbound socket. Core restarting is no reason to lose a message: while its socket is there and
-    doesn't answer, it is tried again (CORE_WAITS, about ten minutes). No socket: no core takes this channel's messages."""
+    doesn't answer, it is tried again (CORE_WAITS, about ten minutes), each message by itself: after a restart two can arrive
+    in the other order. No socket: no core takes this channel's messages."""
     for wait in (*CORE_WAITS, None):
         if not Path(INBOUND).exists():
             return
@@ -247,8 +251,8 @@ async def stored(chat: str, msgid: str, key: str, waits=(0,)) -> str:
 async def file_of(chat: str, msgid: str, kind: str) -> tuple[list[dict], str]:
     """([the file `sync --download-media` saved under store/media/<chat>/<id>/, as base64], "") once it is whole, or ([], why
     there is none, in the message's own place): an attachment that doesn't arrive is said, never dropped."""
-    if not T.MSGID_OK.fullmatch(msgid):                 # the sender's own string, about to be a path
-        return [], f"<{kind} attached, refused: its message id is not a WhatsApp id>"
+    if not (T.MSGID_OK.fullmatch(msgid) and JID.fullmatch(chat)):   # about to be a path, and the id is the sender's own string
+        return [], f"<{kind} attached, refused: not a WhatsApp message's id>"
     base = DATA / "store" / "media" / chat.replace("@", "_") / msgid
     for _ in range(20):
         whole = [p for p in base.rglob("*") if p.is_file() and not p.name.startswith(".wacli-download-")]   # still arriving
