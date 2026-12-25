@@ -1,7 +1,8 @@
 # astryx-whatsapp: wacli (pinned by commit) + the MCP adapter, on a base pinned by digest.
-FROM golang:1.26-alpine@sha256:a2012b4a1d1f9f7e9f44e0d39b805a901e856b1dd80b4e6ee4338db547050308 AS build
-ARG WACLI_GIT=https://github.com/Umair444/wacli
-ARG WACLI_COMMIT=e32706fd935055b95ad7598060df843864322bc1
+FROM golang:1.27.4-alpine@sha256:0a5f7fe796599ff487605987432e7619ae45beeb2fba4c2ce0b907879932aebf AS build
+# v0.28.0. Never a fork: what this plugin needs of wacli goes to wacli as a pull request
+ARG WACLI_GIT=https://github.com/openclaw/wacli
+ARG WACLI_COMMIT=60ba4e5dcc70c884b970ff3d0661cfd1553c0163
 RUN apk add --no-cache build-base ca-certificates git
 RUN git clone --quiet --no-checkout "$WACLI_GIT" /src && cd /src && git checkout --quiet --detach "$WACLI_COMMIT" \
     && test "$(git rev-parse HEAD)" = "$WACLI_COMMIT"
