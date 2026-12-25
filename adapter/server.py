@@ -1,7 +1,7 @@
 """astryx-whatsapp · server: WhatsApp as an astryx channel plugin. It runs wacli (account.py) and speaks for it.
 
   MCP (on $ASTRYX_PLUGIN_SOCKET)   core's fixed channel calls: send, edit, unsend, typing, react, poll -> wacli;
-                                    and its sign-in, which core draws for the owner: sign_in
+                                    and core's own questions, astryx_*: its sign-in, contacts, chats and history
   /hook (127.0.0.1:$HOOK_PORT)      wacli's webhook (HMAC with a secret made at start) -> translate -> core's inbound
                                     socket ($ASTRYX_PLUGIN_INBOUND) with the install's token
 
@@ -166,10 +166,47 @@ ACCOUNT = Account(["--follow", "--download-media", "--webhook", f"http://127.0.0
                    "--webhook-secret", SECRET, "--webhook-allow-private"], whoami)
 
 
-@mcp.tool()
+@mcp.tool(name="astryx_sign_in")
 async def sign_in(start: bool = False) -> dict:
     """Core's: is a phone linked, and the code to scan when one is being linked. `start` asks for a code."""
     return await ACCOUNT.sign_in(start)
+
+
+# core's reads. They hold people's names, numbers and words, so core asks them and no agent may
+@mcp.tool(name="astryx_contacts")
+async def contacts(query: str) -> dict:
+    """Core's: the people and groups whose name holds `query`; a phone number nobody has written to yet is looked up."""
+    groups, people = await asyncio.gather(wjson("--read-only", "groups", "list", "--limit", "1000000"),
+                                          wjson("--read-only", "contacts", "search", query))
+    out = T.groups_named(groups.get("data") or [], query) + [T.person(c) for c in people.get("data") or []]
+    n = T.number_of(query)
+    if n and not any((c["number"] or "").lstrip("+") == n or c["id"] == f"{n}@s.whatsapp.net" for c in out):
+        out.append(await registered(n))
+    return {"contacts": out}
+
+
+async def registered(n: str) -> dict:
+    """A number nobody has written to: whether WhatsApp knows it. One try, a person is waiting; None is "couldn't ask"."""
+    try:
+        rows = (await wjson("contacts", "check", f"+{n}", retry=False)).get("data") or []
+        r = next(x for x in rows if x.get("responded"))
+    except (RuntimeError, ValueError, StopIteration):
+        r = {}
+    return {"id": r.get("jid") or f"{n}@s.whatsapp.net", "kind": "person", "number": n, "name": f"+{n}", "registered": r.get("registered")}
+
+
+@mcp.tool(name="astryx_chats")
+async def chats() -> dict:
+    """Core's: every chat, the latest first."""
+    return {"chats": [T.chat(c) for c in (await wjson("--read-only", "chats", "list", "--limit", "1000000")).get("data") or []]}
+
+
+@mcp.tool(name="astryx_history")
+async def history(chat: str, limit: int = 200, cursor: str = "") -> dict:
+    """Core's: a chat's messages, the newest first, and the `cursor` that continues them (null at the end)."""
+    d = (await wjson("--read-only", "messages", "list", "--chat", addressable(chat), "--limit", str(min(max(limit, 1), 1000)),
+                     *(("--cursor", cursor) if cursor else ())))["data"]
+    return {"messages": [T.message(m) for m in d.get("messages") or []], "cursor": (d.get("page") or {}).get("next_cursor") or None}
 
 
 # ------------------------------------------------------------------------------------------------------------- hook

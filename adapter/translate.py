@@ -102,3 +102,37 @@ def vote_event(poll: dict | None, chat: str, poll_id: str, voter: str) -> dict |
     me = next((v for v in poll.get("voters") or [] if digits(str(v.get("jid") or "")) == digits(voter)), None)
     return {"event": "poll_vote", "chat": chat, "poll_id": poll_id, "sender": {"id": voter, "name": (me or {}).get("name", "")},
             "selected": list((me or {}).get("selected") or [])}
+
+
+# ------------------------------------------------------------------------------------- core's reads: contacts, chats, history
+def number_of(query: str) -> str | None:
+    """The digits of a phone number typed into a search, in international form (+92…, 0092… or 92…), or None. A national
+    0… form names no country, so it is not guessed."""
+    t = re.sub(r"[\s().-]", "", query or "")
+    t = t[2:] if t.startswith("00") else t[1:] if t.startswith("+") else "" if t.startswith("0") else t
+    return t if re.fullmatch(r"\d{8,15}", t) else None
+
+
+def person(c: dict) -> dict:
+    return {"id": c.get("jid") or "", "kind": "person", "number": c.get("phone") or None,
+            "name": c.get("name") or c.get("alias") or c.get("system_name") or c.get("phone") or c.get("jid") or ""}
+
+
+def groups_named(groups: list[dict], query: str) -> list[dict]:
+    """The groups we are still in whose name holds `query`."""
+    q = (query or "").strip().lower()
+    return [{"id": g["JID"], "kind": "group", "number": None, "name": g.get("Name") or ""} for g in groups
+            if q and g.get("JID") and q in (g.get("Name") or "").lower() and str(g.get("LeftAt") or "0001-").startswith("0001-")]
+
+
+def chat(c: dict) -> dict:
+    kind = {"g.us": "group", "s.whatsapp.net": "person", "lid": "person"}.get(str(c.get("jid")).split("@")[-1], "other")
+    return {"id": c["jid"], "kind": kind, "name": c.get("name") or "", "last": c.get("last_message_ts") or None}
+
+
+def message(m: dict) -> dict:
+    """One stored message for core. `from_me` says it is the linked account's; only when it isn't does `sender` name an
+    author (wacli keeps the chat's own id there on our messages from before the link), so it is null on ours."""
+    mine = bool(m.get("FromMe"))
+    return {"id": m["MsgID"], "at": m.get("Timestamp"), "from_me": mine, "sender": None if mine else m.get("SenderJID") or None,
+            "sender_name": None if mine else m.get("SenderName") or None, "text": m.get("Text") or "", "media": m.get("MediaType") or None}
