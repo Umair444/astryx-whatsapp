@@ -18,7 +18,7 @@ import os
 import re
 import secrets
 import time
-from contextlib import asynccontextmanager
+from contextlib import suppress
 from pathlib import Path
 
 import httpx
@@ -250,27 +250,22 @@ async def hook(request: Request) -> Response:
     return JSONResponse({"ok": True})
 
 
-@asynccontextmanager
-async def life(app):
-    async with mcp.session_manager.run():
-        account = asyncio.create_task(ACCOUNT.run())
-        account.add_done_callback(lambda t: t.cancelled() or os._exit(1))   # without it nothing arrives: restart whole
-        try:
-            yield
-        finally:
-            account.cancel()
-            await asyncio.gather(account, return_exceptions=True)
-
-
 async def main() -> None:
     import socket
-    app = Starlette(routes=[Route("/hook", hook, methods=["POST"]), Mount("/", app=mcp.streamable_http_app())], lifespan=life)
+    app = Starlette(routes=[Route("/hook", hook, methods=["POST"]), Mount("/", app=mcp.streamable_http_app())],
+                    lifespan=lambda app: mcp.session_manager.run())
     sock = Path(os.environ["ASTRYX_PLUGIN_SOCKET"])
     sock.unlink(missing_ok=True)
     u = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     u.bind(str(sock))
     t = socket.create_server(("127.0.0.1", HOOK_PORT))
-    await uvicorn.Server(uvicorn.Config(app, log_level="warning")).serve(sockets=[u, t])
+    server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
+    account = asyncio.create_task(ACCOUNT.run())
+    account.add_done_callback(lambda _: setattr(server, "should_exit", True))   # nothing arrives without it: end whole
+    await server.serve(sockets=[u, t])
+    account.cancel()
+    with suppress(asyncio.CancelledError):
+        await account                                      # what ended it, if it ended by itself: docker starts us again
 
 
 if __name__ == "__main__":

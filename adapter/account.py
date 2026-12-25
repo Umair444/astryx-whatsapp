@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 
-RETRY = 5                                             # seconds before a sync that ended by itself starts again
+RETRY = 5                                             # seconds before trying again: a sync that ended, a store that didn't answer
 ANSWER = 180                                          # seconds a code waits for a phone; wacli would renew it forever
 
 
@@ -42,7 +42,8 @@ class Account:
     def __init__(self, sync: list[str], on_linked, answer: float = ANSWER):
         """`sync`: wacli's sync arguments. `on_linked(jid)` is told whose account it is before each sync."""
         self._sync, self._on_linked, self._answer = sync, on_linked, answer
-        self._asked, self._linking, self._code = asyncio.Event(), False, None
+        self._wanted = asyncio.Event()                # a sign-in is asked for or under way: from the ask to its end
+        self._code = None
 
     async def jid(self) -> str | None:
         """The linked account, None when no phone is linked."""
@@ -57,20 +58,25 @@ class Account:
         if jid is not None:
             number = jid.split("@")[0].split(":")[0]
             return {"state": "linked", "code": None, "account": f"…{number[-4:]}" if number else None}
-        if start and not self._linking:
-            self._asked.set()
-        return {"state": "waiting" if self._linking or self._asked.is_set() else "unlinked", "code": self._code, "account": None}
+        if start:
+            self._wanted.set()
+        return {"state": "waiting" if self._wanted.is_set() else "unlinked", "code": self._code, "account": None}
 
     async def run(self) -> None:
         while True:
-            if (jid := await self.jid()) is not None:
-                self._on_linked(jid)
-                await events("sync", *self._sync, on=lambda *_: None, stop=self._asked)
-                if not self._asked.is_set():
-                    await asyncio.sleep(RETRY)
-            else:
-                await self._asked.wait()
+            try:
+                jid = await self.jid()
+            except (ValueError, KeyError, TypeError): # wacli gave no answer: not a word on whether a phone is linked
+                await asyncio.sleep(RETRY)
+                continue
+            if jid is None:
+                await self._wanted.wait()
                 await self._link()
+            else:
+                self._on_linked(jid)
+                await events("sync", *self._sync, on=lambda *_: None, stop=self._wanted)
+                if not self._wanted.is_set():
+                    await asyncio.sleep(RETRY)
 
     async def _link(self) -> None:
         unanswered = asyncio.Event()
@@ -83,10 +89,9 @@ class Account:
                 self._code = None
                 limit.cancel()                        # a phone answered: its first sync takes the time it takes
 
-        self._linking = True
-        self._asked.clear()
         try:
             await events("auth", on=on, stop=unanswered)      # linked, it ends once its first sync goes quiet
         finally:
             limit.cancel()
-            self._linking, self._code = False, None
+            self._code = None
+            self._wanted.clear()

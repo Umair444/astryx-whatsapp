@@ -7,6 +7,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "adapter"))
+import account  # noqa: E402
 from account import Account  # noqa: E402
 
 FAILS = []
@@ -16,6 +17,9 @@ import json, pathlib, signal, sys, time
 T = pathlib.Path({str(T)!r})
 linked = T / "linked"
 if "status" in sys.argv:
+    if (T / "garbled").exists():
+        print((T / "garbled").read_text())
+        sys.exit("store is locked")
     print(json.dumps({{"data": {{"authenticated": linked.exists(), "linked_jid": "15550001234:7@s.whatsapp.net"}}}}))
     sys.exit()
 kind = "auth" if "auth" in sys.argv else "sync"
@@ -56,6 +60,7 @@ def ran() -> list[str]:
 
 async def main():
     told = []
+    account.RETRY = .2
     a = Account(["--follow"], told.append, answer=2)
 
     async def until(what, cond):
@@ -67,6 +72,15 @@ async def main():
 
     (T / "code").write_text("1")
     life = asyncio.create_task(a.run())
+    for said in ("", '{"success": false, "data": null}'):
+        (T / "garbled").write_text(said)
+        await asyncio.sleep(.5)
+    try:
+        s = await a.sign_in(False)
+    except TypeError:
+        s = "no answer"
+    (T / "garbled").unlink()
+    arm("wacli gives no answer: nothing is claimed, and the link goes on once it does", s == "no answer" and not life.done(), s)
     s = await a.sign_in(False)
     arm("no phone: unlinked, and nothing runs until the owner asks", s == {"state": "unlinked", "code": None, "account": None} and not ran(), (s, ran()))
     s = await a.sign_in(True)
