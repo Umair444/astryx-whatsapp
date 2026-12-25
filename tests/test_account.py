@@ -20,7 +20,10 @@ if "status" in sys.argv:
     if (T / "garbled").exists():
         print((T / "garbled").read_text())
         sys.exit("store is locked")
-    print(json.dumps({{"data": {{"authenticated": linked.exists(), "linked_jid": "15550001234:7@s.whatsapp.net"}}}}))
+    blink = T / "blink"                               # one status read that is wrong
+    wrong = blink.exists()
+    blink.unlink(missing_ok=True)
+    print(json.dumps({{"data": {{"authenticated": linked.exists() and not wrong, "linked_jid": "15550001234:7@s.whatsapp.net"}}}}))
     sys.exit()
 kind = "auth" if "auth" in sys.argv else "sync"
 signal.signal(signal.SIGTERM, lambda *_: sys.exit())
@@ -108,6 +111,13 @@ async def main():
     await asyncio.sleep(.5)
     arm("asking again, before or after the link, starts nothing new: one sync, still running", s["state"] == "linked"
         and ran() == ["auth", "auth", "sync"] and (T / "running").exists(), ran())
+
+    (T / "blink").touch()
+    n = ran().count("sync")
+    await a.sign_in(True)                             # the page asked in the one moment the status was wrong
+    await asyncio.sleep(1)
+    arm("one wrong status while linked: sync starts again once, never in a loop", ran().count("sync") - n <= 1
+        and (await a.sign_in(False))["state"] == "linked", ran().count("sync") - n)
 
     (T / "linked").unlink()
     (T / "answer").unlink()

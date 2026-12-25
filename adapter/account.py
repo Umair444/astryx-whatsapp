@@ -73,6 +73,7 @@ class Account:
                 await self._wanted.wait()
                 await self._link()
             else:
+                self._wanted.clear()                  # a phone is linked: whoever asked was wrong, and must not stop sync
                 self._on_linked(jid)
                 await events("sync", *self._sync, on=lambda *_: None, stop=self._wanted)
                 if not self._wanted.is_set():
