@@ -40,6 +40,7 @@ SECRET = secrets.token_hex(32)                        # signs wacli's posts to /
 MEDIA_MAX = 24 * 1024 * 1024
 TRANSIENT = re.compile(r"store is locked|status 429|rate-overlimit", re.I)
 WAITS = (2, 5, 15, 30)
+CORE_WAITS = (1, 2, 5, 10, 30, 60, 60, 120, 300)
 SELF = {"jid": "", "ids": {x for x in os.environ.get("WA_SELF_IDS", "").split(",") if x.strip().isdigit()}}
 SEEN: dict[str, float] = {}
 TASKS: set = set()                                    # a running hook's task, held so it is never collected mid-flight
@@ -212,10 +213,23 @@ async def history(chat: str, limit: int = 200, cursor: str = "") -> dict:
 
 # ------------------------------------------------------------------------------------------------------------- hook
 async def to_core(ev: dict) -> None:
-    async with httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(uds=INBOUND), timeout=30) as c:
-        r = await c.post("http://core/in", json=ev, headers={"authorization": f"Bearer {TOKEN}"})
+    """The event, to core's inbound socket. Core restarting is no reason to lose a message: while its socket is there and
+    doesn't answer, it is tried again (CORE_WAITS, about ten minutes). No socket: no core takes this channel's messages."""
+    for wait in (*CORE_WAITS, None):
+        if not Path(INBOUND).exists():
+            return
+        try:
+            async with httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(uds=INBOUND), timeout=30) as c:
+                r = await c.post("http://core/in", json=ev, headers={"authorization": f"Bearer {TOKEN}"})
+        except httpx.ConnectError:                      # not taken: a timeout after that might have been, so it isn't repeated
+            if wait is None:
+                print("whatsapp: core never came back; a message was not delivered", flush=True)
+                return
+            await asyncio.sleep(wait)
+            continue
         if r.status_code >= 400:
             print(f"whatsapp: core refused an event ({r.status_code}): {r.text[:200]}", flush=True)
+        return
 
 
 async def stored(chat: str, msgid: str, key: str, waits=(0,)) -> str:
@@ -230,17 +244,21 @@ async def stored(chat: str, msgid: str, key: str, waits=(0,)) -> str:
     return ""
 
 
-async def files_of(chat: str, msgid: str, kind: str) -> list[dict]:
-    """The file `sync --download-media` saved under store/media/<chat>/<id>/, waited for, as base64."""
+async def file_of(chat: str, msgid: str, kind: str) -> tuple[list[dict], str]:
+    """([the file `sync --download-media` saved under store/media/<chat>/<id>/, as base64], "") once it is whole, or ([], why
+    there is none, in the message's own place): an attachment that doesn't arrive is said, never dropped."""
+    if not T.MSGID_OK.fullmatch(msgid):                 # the sender's own string, about to be a path
+        return [], f"<{kind} attached, refused: its message id is not a WhatsApp id>"
     base = DATA / "store" / "media" / chat.replace("@", "_") / msgid
     for _ in range(20):
-        got = [p for p in base.rglob("*") if p.is_file() and not p.name.endswith((".part", ".tmp"))] if base.exists() else []
-        if got and got[0].stat().st_size <= MEDIA_MAX:
-            return [{"name": got[0].name, "kind": kind, "data": base64.b64encode(got[0].read_bytes()).decode()}]
-        if got:
-            return []
+        whole = [p for p in base.rglob("*") if p.is_file() and not p.name.startswith(".wacli-download-")]   # still arriving
+        if whole:
+            size = whole[0].stat().st_size
+            if size > MEDIA_MAX:
+                return [], f"<{kind} attached, too large to pass on ({size // 2**20} MB)>"
+            return [{"name": whole[0].name, "kind": kind, "data": base64.b64encode(whole[0].read_bytes()).decode()}], ""
         await asyncio.sleep(1)
-    return []
+    return [], f"<{kind} attached, but its file never arrived>"
 
 
 async def handle(m: dict) -> None:
@@ -260,7 +278,8 @@ async def handle(m: dict) -> None:
     else:
         if p["need_media"]:
             p["media_type"] = await stored(p["chat"], p["id"], "MediaType")
-        files = await files_of(p["chat"], p["id"], p["media_type"]) if p["media_type"] and p["id"] else []
+        files, missing = await file_of(p["chat"], p["id"], p["media_type"]) if p["media_type"] and p["id"] else ([], "")
+        p["text"] = "\n".join(filter(None, (p["text"], missing)))
         if not p["text"] and not files and p["need_text"]:
             p["text"] = await stored(p["chat"], p["id"], "Text", waits=(2, 5, 12))
         if p["id"] and p["id"] in SEEN:             # its twin landed while we waited

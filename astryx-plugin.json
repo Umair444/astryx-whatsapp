@@ -2,7 +2,7 @@
   "schema": 2,
   "id": "whatsapp",
   "name": "WhatsApp",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "publisher": "astryx",
   "description": "WhatsApp as an astryx channel: wacli (a linked device) and a small MCP adapter, in one container per org.",
   "mcp": {"container": {"image": "astryx-plugin-whatsapp", "memory": "512m", "cpus": 1}},
@@ -16,7 +16,7 @@
   "channel": {
     "title": "WhatsApp", "person": "wa", "thread": "wa",
     "group": ".+@g\\.us", "dm": ".+@(s\\.whatsapp\\.net|lid)",
-    "capabilities": ["edit", "unsend", "typing", "react", "poll", "media", "inbound"],
+    "capabilities": ["edit", "unsend", "typing", "react", "poll", "media", "inbound", "contacts"],
     "markup": "whatsapp", "numbers": true, "link": "reply",
     "edit_window": 900, "tombstones": true
   },

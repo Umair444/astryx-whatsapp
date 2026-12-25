@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Core's reads (adapter/server.py) with wacli stood in for: what each asks of it, and what it never asks."""
 import asyncio
+import json
 import os
 import sys
 from pathlib import Path
@@ -33,6 +34,8 @@ async def wjson(*args, retry=True):
 
 async def main():
     S.wjson = wjson
+    man = json.loads((Path(__file__).resolve().parents[1] / "astryx-plugin.json").read_text())
+    arm("the manifest says it answers them (core asks no plugin that doesn't)", "contacts" in man["channel"]["capabilities"])
     checked = lambda: any("check" in a for a in ASKED)  # noqa: E731
     r = await S.contacts("+1 555 000 1234")
     arm("a number nobody has written to: not found, and WhatsApp is never asked about it", r == {"contacts": []} and not checked(), ASKED)
