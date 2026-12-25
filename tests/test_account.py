@@ -113,11 +113,11 @@ async def main():
         and ran() == ["auth", "auth", "sync"] and (T / "running").exists(), ran())
 
     (T / "blink").touch()
-    n = ran().count("sync")
+    n = len(told)                                     # one word for each start of sync, however soon it is stopped
     await a.sign_in(True)                             # the page asked in the one moment the status was wrong
     await asyncio.sleep(1)
-    arm("one wrong status while linked: sync starts again once, never in a loop", ran().count("sync") - n <= 1
-        and (await a.sign_in(False))["state"] == "linked", ran().count("sync") - n)
+    arm("one wrong status while linked: sync starts again once, never in a loop", len(told) - n <= 1
+        and (await a.sign_in(False))["state"] == "linked", f"{len(told) - n} starts in a second")
 
     (T / "linked").unlink()
     (T / "answer").unlink()
